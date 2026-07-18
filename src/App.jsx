@@ -1,807 +1,679 @@
-"use client"
-
-import { useState, useEffect } from "react"
-import "./App.css"
-import SunAnimation from "./components/SunAnimation"
-import MoonAnimation from "./components/MoonAnimation"
+import { useCallback, useEffect, useRef, useState } from "react"
+import ActivitySuggestions from "./components/ActivitySuggestions"
+import AstronomicalData from "./components/AstronomicalData"
 import CityCard from "./components/CityCard"
 import MoonPhaseDisplay from "./components/MoonPhaseDisplay"
-import ActivitySuggestions from "./components/ActivitySuggestions"
 import RadarView from "./components/RadarView"
-import AstronomicalData from "./components/AstronomicalData"
+import SkyAnimation from "./components/SkyAnimation"
+import {
+  buildAstronomicalData,
+  formatDate,
+  formatTemperature,
+  formatTime,
+  formatWind,
+  locationKey,
+  locationLabel,
+  processDailyForecast,
+} from "./weather"
 
-// Define API key from environment variable
 const API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY
+const API_URL = "https://api.openweathermap.org"
+
+const readStorage = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+const writeStorage = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage can be unavailable in private browsing; the in-memory feature still works.
+  }
+}
+
+const readLocations = (key, allowLegacy = false) => {
+  const value = readStorage(key, [])
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item) =>
+      (allowLegacy && typeof item === "string") ||
+      (item &&
+        typeof item.name === "string" &&
+        Number.isFinite(Number(item.lat)) &&
+        Number.isFinite(Number(item.lon))),
+  )
+}
+
+const weatherUrl = (path, params) =>
+  `${API_URL}${path}?${new URLSearchParams({ ...params, appid: API_KEY }).toString()}`
+
+async function fetchJson(url, signal) {
+  const response = await fetch(url, { signal })
+  if (response.ok) return response.json()
+
+  if (response.status === 401) throw new Error("Weather service authentication failed.")
+  if (response.status === 404) throw new Error("We could not find that location.")
+  if (response.status === 429) throw new Error("Weather service limit reached. Please try again shortly.")
+  throw new Error("Weather data is temporarily unavailable.")
+}
 
 function App() {
   const [query, setQuery] = useState("")
+  const [locationOptions, setLocationOptions] = useState([])
+  const [activeLocation, setActiveLocation] = useState(null)
   const [weather, setWeather] = useState(null)
   const [forecast, setForecast] = useState([])
+  const [dailyForecast, setDailyForecast] = useState([])
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(null)
-  const [unit, setUnit] = useState("metric") // metric for Celsius, imperial for Fahrenheit
-  const [savedCities, setSavedCities] = useState([])
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [unit, setUnit] = useState(() => (readStorage("weatherUnit", "metric") === "imperial" ? "imperial" : "metric"))
+  const [savedCities, setSavedCities] = useState(() => readLocations("savedCities", true))
   const [citiesWeather, setCitiesWeather] = useState([])
-  const [isSearchFocused, setIsSearchFocused] = useState(false)
-  const [browserSupportsBackdropFilter, setBrowserSupportsBackdropFilter] = useState(true)
-  const [isSafari, setIsSafari] = useState(false)
-  const [moonPhase, setMoonPhase] = useState(null)
-  const [astronomicalData, setAstronomicalData] = useState(null)
+  const [recentLocations, setRecentLocations] = useState(() => readLocations("recentLocations"))
   const [showRadar, setShowRadar] = useState(true)
+  const requestRef = useRef(null)
+  const loadedUrlRef = useRef(false)
 
-  // Check for Safari browser and backdrop-filter support
-  useEffect(() => {
-    // Check if the browser is Safari
-    const isSafariBrowser = /^((?!chrome|android).)*safari/i.test(navigator.userAgent)
-    setIsSafari(isSafariBrowser)
-
-    // Check if the browser supports backdrop-filter
-    const isBackdropFilterSupported = () => {
-      const el = document.createElement("div")
-      el.style.cssText = "backdrop-filter: blur(1px)"
-      return !!el.style.backdropFilter || !!el.style.webkitBackdropFilter
-    }
-
-    setBrowserSupportsBackdropFilter(isBackdropFilterSupported())
-  }, [])
-
-  // Default cities to show
-  const defaultCities = ["New York", "Tokyo", "London", "Sydney", "Paris"]
-
-  useEffect(() => {
-    // Load saved cities from localStorage on initial load
-    try {
-      const saved = localStorage.getItem("savedCities")
-      if (saved) {
-        setSavedCities(JSON.parse(saved))
-      } else {
-        // Use default cities if none saved
-        setSavedCities(defaultCities)
-      }
-    } catch (e) {
-      console.error("Error loading saved cities:", e)
-      setSavedCities(defaultCities)
-    }
-  }, [])
-
-  useEffect(() => {
-    // Fetch weather for saved cities
-    if (savedCities.length > 0) {
-      fetchMultipleCitiesWeather()
-    }
-  }, [savedCities, unit])
-
-  // Using a different API approach with OpenWeatherMap
-  const fetchWeather = async (city) => {
-    if (!city) return
-
-    // Check if API key is available
+  const loadLocation = useCallback(async (location, addToRecent = true) => {
     if (!API_KEY) {
-      setError("API key is missing. Please contact the administrator.")
-      setLoading(false)
+      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
       return
     }
 
+    requestRef.current?.abort()
+    const controller = new AbortController()
+    requestRef.current = controller
     setLoading(true)
-    setError(null)
+    setError("")
+    setNotice("")
+    setLocationOptions([])
 
     try {
-      // Using API key from environment variable
-      const weatherResponse = await fetch(
-        `https://api.openweathermap.org/data/2.5/weather?q=${city}&units=${unit}&appid=${API_KEY}`,
-      )
-
-      if (!weatherResponse.ok) {
-        throw new Error("City not found. Please try another location.")
+      const params = { lat: location.lat, lon: location.lon, units: "metric" }
+      const [current, forecastData] = await Promise.all([
+        fetchJson(weatherUrl("/data/2.5/weather", params), controller.signal),
+        fetchJson(weatherUrl("/data/2.5/forecast", params), controller.signal),
+      ])
+      const resolvedLocation = {
+        ...location,
+        name: current.name || location.name,
+        country: current.sys.country || location.country,
+        lat: current.coord.lat,
+        lon: current.coord.lon,
       }
 
-      const weatherData = await weatherResponse.json()
-      setWeather(weatherData)
-      fetchAstronomicalData(weatherData.coord.lat, weatherData.coord.lon)
+      setActiveLocation(resolvedLocation)
+      setWeather(current)
+      setForecast(forecastData.list)
+      setDailyForecast(processDailyForecast(forecastData.list, current.timezone))
+      setQuery(resolvedLocation.name)
+      setShowRadar(true)
 
-      // Fetch 5-day forecast with API key
-      const forecastResponse = await fetch(
-        `https://api.openweathermap.org/data/2.5/forecast?q=${city}&units=${unit}&appid=${API_KEY}`,
-      )
-
-      if (!forecastResponse.ok) {
-        throw new Error("Forecast data unavailable")
-      }
-
-      const forecastData = await forecastResponse.json()
-
-      // Process forecast data to get one forecast per day
-      const dailyData = processForecastData(forecastData.list)
-      setForecast(dailyData)
-    } catch (err) {
-      console.error("Error fetching weather:", err)
-      setError(err.message || "Failed to fetch weather data")
-      setWeather(null)
-      setForecast([])
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // Fetch astronomical data including moon phase
-  const fetchAstronomicalData = async (lat, lon) => {
-    if (!lat || !lon) return
-
-    try {
-      // Calculate moon phase (0-1 where 0 and 1 are new moon, 0.5 is full moon)
-      const now = new Date()
-      const year = now.getFullYear()
-      const month = now.getMonth() + 1
-      const day = now.getDate()
-
-      // Simple moon phase calculation (approximate)
-      // Based on the fact that moon phases repeat every 29.53 days
-      const moonPhaseResponse = await fetch(`https://api.farmsense.net/v1/moonphases/?d=${day}&m=${month}&y=${year}`)
-
-      if (!moonPhaseResponse.ok) {
-        throw new Error("Failed to fetch moon phase data")
-      }
-
-      const moonPhaseData = await moonPhaseResponse.json()
-
-      // Ensure we have valid moon phase data
-      if (moonPhaseData && moonPhaseData.length > 0) {
-        setMoonPhase(moonPhaseData[0])
-
-        // Calculate golden hour (approximately 1 hour before sunset and after sunrise)
-        if (weather && weather.sys) {
-          const sunrise = new Date(weather.sys.sunrise * 1000)
-          const sunset = new Date(weather.sys.sunset * 1000)
-
-          const goldenMorningStart = new Date(sunrise.getTime() - 30 * 60 * 1000)
-          const goldenMorningEnd = new Date(sunrise.getTime() + 30 * 60 * 1000)
-
-          const goldenEveningStart = new Date(sunset.getTime() - 30 * 60 * 1000)
-          const goldenEveningEnd = new Date(sunset.getTime() + 30 * 60 * 1000)
-
-          const blueHourMorningStart = new Date(sunrise.getTime() - 60 * 60 * 1000)
-          const blueHourMorningEnd = new Date(sunrise.getTime() - 30 * 60 * 1000)
-
-          const blueHourEveningStart = new Date(sunset.getTime() + 30 * 60 * 1000)
-          const blueHourEveningEnd = new Date(sunset.getTime() + 60 * 60 * 1000)
-
-          // If the API fails, use a fallback calculation for moon phase
-          const moonIllumination = moonPhaseData[0]?.illumination || calculateMoonIllumination(now)
-          const moonPhaseName = moonPhaseData[0]?.name || getMoonPhaseName(moonIllumination)
-
-          setAstronomicalData({
-            goldenMorningStart,
-            goldenMorningEnd,
-            goldenEveningStart,
-            goldenEveningEnd,
-            blueHourMorningStart,
-            blueHourMorningEnd,
-            blueHourEveningStart,
-            blueHourEveningEnd,
-            moonIllumination: moonIllumination,
-            moonPhase: moonPhaseData[0]?.phase || 0,
-            moonName: moonPhaseName,
-          })
-        }
-      } else {
-        // Fallback if API doesn't return valid data
-        const fallbackIllumination = calculateMoonIllumination(now)
-        const fallbackPhaseName = getMoonPhaseName(fallbackIllumination)
-
-        setMoonPhase({
-          phase: 0,
-          illumination: fallbackIllumination,
-          name: fallbackPhaseName,
-        })
-
-        if (weather && weather.sys) {
-          const sunrise = new Date(weather.sys.sunrise * 1000)
-          const sunset = new Date(weather.sys.sunset * 1000)
-
-          const goldenMorningStart = new Date(sunrise.getTime() - 30 * 60 * 1000)
-          const goldenMorningEnd = new Date(sunrise.getTime() + 30 * 60 * 1000)
-
-          const goldenEveningStart = new Date(sunset.getTime() - 30 * 60 * 1000)
-          const goldenEveningEnd = new Date(sunset.getTime() + 30 * 60 * 1000)
-
-          const blueHourMorningStart = new Date(sunrise.getTime() - 60 * 60 * 1000)
-          const blueHourMorningEnd = new Date(sunrise.getTime() - 30 * 60 * 1000)
-
-          const blueHourEveningStart = new Date(sunset.getTime() + 30 * 60 * 1000)
-          const blueHourEveningEnd = new Date(sunset.getTime() + 60 * 60 * 1000)
-
-          setAstronomicalData({
-            goldenMorningStart,
-            goldenMorningEnd,
-            goldenEveningStart,
-            goldenEveningEnd,
-            blueHourMorningStart,
-            blueHourMorningEnd,
-            blueHourEveningStart,
-            blueHourEveningEnd,
-            moonIllumination: fallbackIllumination,
-            moonPhase: 0,
-            moonName: fallbackPhaseName,
-          })
-        }
-      }
-    } catch (err) {
-      console.error("Error fetching astronomical data:", err)
-
-      // Fallback calculation if API fails
-      const now = new Date()
-      const fallbackIllumination = calculateMoonIllumination(now)
-      const fallbackPhaseName = getMoonPhaseName(fallbackIllumination)
-
-      setMoonPhase({
-        phase: 0,
-        illumination: fallbackIllumination,
-        name: fallbackPhaseName,
+      const url = new URL(window.location.href)
+      url.search = new URLSearchParams({
+        lat: resolvedLocation.lat,
+        lon: resolvedLocation.lon,
+        name: resolvedLocation.name,
+        country: resolvedLocation.country || "",
       })
+      window.history.replaceState({}, "", url)
 
-      if (weather && weather.sys) {
-        const sunrise = new Date(weather.sys.sunrise * 1000)
-        const sunset = new Date(weather.sys.sunset * 1000)
-
-        const goldenMorningStart = new Date(sunrise.getTime() - 30 * 60 * 1000)
-        const goldenMorningEnd = new Date(sunrise.getTime() + 30 * 60 * 1000)
-
-        const goldenEveningStart = new Date(sunset.getTime() - 30 * 60 * 1000)
-        const goldenEveningEnd = new Date(sunset.getTime() + 30 * 60 * 1000)
-
-        const blueHourMorningStart = new Date(sunrise.getTime() - 60 * 60 * 1000)
-        const blueHourMorningEnd = new Date(sunrise.getTime() - 30 * 60 * 1000)
-
-        const blueHourEveningStart = new Date(sunset.getTime() + 30 * 60 * 1000)
-        const blueHourEveningEnd = new Date(sunset.getTime() + 60 * 60 * 1000)
-
-        setAstronomicalData({
-          goldenMorningStart,
-          goldenMorningEnd,
-          goldenEveningStart,
-          goldenEveningEnd,
-          blueHourMorningStart,
-          blueHourMorningEnd,
-          blueHourEveningStart,
-          blueHourEveningEnd,
-          moonIllumination: fallbackIllumination,
-          moonPhase: 0,
-          moonName: fallbackPhaseName,
+      if (addToRecent) {
+        setRecentLocations((previous) => {
+          const next = [resolvedLocation, ...previous.filter((item) => locationKey(item) !== locationKey(resolvedLocation))].slice(
+            0,
+            5,
+          )
+          writeStorage("recentLocations", next)
+          return next
         })
       }
-    }
-  }
-
-  // Add these helper functions for moon phase calculation fallback
-  // Simple moon illumination calculation
-  const calculateMoonIllumination = (date) => {
-    // This is a simplified calculation
-    const synodic = 29.53 // Synodic month in days
-    const d = new Date(date)
-    const year = d.getFullYear()
-    const month = d.getMonth() + 1
-    const day = d.getDate()
-
-    // Calculate days since known new moon (Jan 6, 2000)
-    const knownNewMoon = new Date(2000, 0, 6).getTime()
-    const current = new Date(year, month - 1, day).getTime()
-    const daysSinceNewMoon = (current - knownNewMoon) / (1000 * 60 * 60 * 24)
-
-    // Calculate current phase (0 to 1)
-    const phase = (daysSinceNewMoon % synodic) / synodic
-
-    // Calculate illumination (0 to 1, where 0 and 1 are new moon, 0.5 is full moon)
-    let illumination
-    if (phase <= 0.5) {
-      illumination = phase * 2 // Waxing from 0 to 1
-    } else {
-      illumination = (1 - phase) * 2 // Waning from 1 to 0
-    }
-
-    return illumination
-  }
-
-  // Get moon phase name based on illumination
-  const getMoonPhaseName = (illumination) => {
-    if (illumination <= 0.05) return "New Moon"
-    if (illumination < 0.45) return "Waxing Crescent"
-    if (illumination < 0.55) return "First Quarter"
-    if (illumination < 0.95) return "Waxing Gibbous"
-    if (illumination >= 0.95) return "Full Moon"
-    if (illumination > 0.55) return "Waning Gibbous"
-    if (illumination > 0.45) return "Last Quarter"
-    return "Waning Crescent"
-  }
-
-  // Fetch weather for multiple cities
-  const fetchMultipleCitiesWeather = async () => {
-    if (!API_KEY) {
-      console.warn("API key is missing. Cannot fetch weather for saved cities.")
-      return
-    }
-
-    const weatherPromises = savedCities.map((city) =>
-      fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city}&units=${unit}&appid=${API_KEY}`)
-        .then((res) => {
-          if (!res.ok) throw new Error(`Failed to fetch ${city}`)
-          return res.json()
-        })
-        .catch((err) => {
-          console.error(`Error fetching ${city}:`, err)
-          return null
-        }),
-    )
-
-    try {
-      const results = await Promise.all(weatherPromises)
-      setCitiesWeather(results.filter((result) => result !== null))
-    } catch (err) {
-      console.error("Error fetching multiple cities:", err)
-    }
-  }
-
-  // Process forecast data to get one forecast per day
-  const processForecastData = (forecastList) => {
-    const dailyData = []
-    const dateProcessed = {}
-
-    forecastList.forEach((item) => {
-      const date = new Date(item.dt * 1000).toLocaleDateString()
-
-      // Only take the first forecast for each day (around noon if possible)
-      if (!dateProcessed[date]) {
-        dailyData.push(item)
-        dateProcessed[date] = true
+    } catch (caught) {
+      if (caught.name !== "AbortError") {
+        setError(caught instanceof TypeError ? "You appear to be offline. Check your connection and retry." : caught.message)
       }
-    })
-
-    // Limit to 5 days
-    return dailyData.slice(0, 5)
-  }
-
-  const handleSearch = (e) => {
-    e.preventDefault()
-    if (query.trim()) {
-      fetchWeather(query)
+    } finally {
+      if (!controller.signal.aborted) setLoading(false)
     }
-  }
+  }, [])
 
-  const toggleUnit = () => {
-    setUnit((prev) => (prev === "metric" ? "imperial" : "metric"))
-  }
-
-  // Refetch when unit changes
   useEffect(() => {
-    if (weather) {
-      fetchWeather(weather.name)
-    }
+    writeStorage("weatherUnit", unit)
   }, [unit])
 
-  // Get weather icon URL
-  const getWeatherIconUrl = (iconCode) => {
-    return `https://openweathermap.org/img/wn/${iconCode}@2x.png`
-  }
+  useEffect(() => {
+    if (loadedUrlRef.current) return
+    loadedUrlRef.current = true
+    const params = new URLSearchParams(window.location.search)
+    const lat = Number(params.get("lat"))
+    const lon = Number(params.get("lon"))
+    if (params.has("lat") && params.has("lon") && Number.isFinite(lat) && Number.isFinite(lon)) {
+      loadLocation(
+        {
+          lat,
+          lon,
+          name: params.get("name") || "Shared location",
+          country: params.get("country") || "",
+        },
+        false,
+      )
+    }
+  }, [loadLocation])
 
-  // Format date
-  const formatDate = (timestamp) => {
-    const date = new Date(timestamp * 1000)
-    return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
-  }
+  useEffect(() => {
+    if (!API_KEY || savedCities.length === 0) {
+      setCitiesWeather([])
+      return
+    }
 
-  // Get time from timestamp
-  const formatTime = (timestamp) => {
-    const date = new Date(timestamp * 1000)
-    return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })
-  }
+    const controller = new AbortController()
+    const loadSavedCities = async () => {
+      const results = await Promise.all(
+        savedCities.map(async (saved) => {
+          try {
+            let location = saved
+            if (typeof saved === "string") {
+              const matches = await fetchJson(
+                weatherUrl("/geo/1.0/direct", { q: saved, limit: 1 }),
+                controller.signal,
+              )
+              if (!matches[0]) return null
+              location = matches[0]
+            }
+            const current = await fetchJson(
+              weatherUrl("/data/2.5/weather", { lat: location.lat, lon: location.lon, units: "metric" }),
+              controller.signal,
+            )
+            return {
+              location: {
+                ...location,
+                name: current.name || location.name,
+                country: current.sys.country || location.country,
+                lat: current.coord.lat,
+                lon: current.coord.lon,
+              },
+              weather: current,
+            }
+          } catch (caught) {
+            if (caught.name !== "AbortError") console.error("Saved city failed to load:", caught)
+            return null
+          }
+        }),
+      )
 
-  // Add city to saved cities
-  const addCityToSaved = () => {
-    if (weather && !savedCities.includes(weather.name)) {
-      const updatedCities = [...savedCities, weather.name]
-      setSavedCities(updatedCities)
-      try {
-        localStorage.setItem("savedCities", JSON.stringify(updatedCities))
-      } catch (e) {
-        console.error("Error saving to localStorage:", e)
+      if (controller.signal.aborted) return
+      const available = results.filter(Boolean)
+      setCitiesWeather(available)
+      if (savedCities.some((saved) => typeof saved === "string")) {
+        const migrated = available.map(({ location }) => location)
+        setSavedCities(migrated)
+        writeStorage("savedCities", migrated)
       }
     }
-  }
 
-  // Remove city from saved cities
-  const removeSavedCity = (cityName) => {
-    const updatedCities = savedCities.filter((city) => city !== cityName)
-    setSavedCities(updatedCities)
+    loadSavedCities()
+    return () => controller.abort()
+  }, [savedCities])
+
+  const search = async (event) => {
+    event.preventDefault()
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setError("Enter a city or place name.")
+      return
+    }
+    if (!API_KEY) {
+      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
+      return
+    }
+
+    requestRef.current?.abort()
+    const controller = new AbortController()
+    requestRef.current = controller
+    setLoading(true)
+    setError("")
+    setNotice("Finding matching locations…")
+
     try {
-      localStorage.setItem("savedCities", JSON.stringify(updatedCities))
-    } catch (e) {
-      console.error("Error saving to localStorage:", e)
+      const matches = await fetchJson(
+        weatherUrl("/geo/1.0/direct", { q: trimmed, limit: 5 }),
+        controller.signal,
+      )
+      if (!matches.length) throw new Error("We could not find that location.")
+      await loadLocation(matches[0])
+      setLocationOptions(matches.slice(1))
+    } catch (caught) {
+      if (caught.name !== "AbortError") setError(caught.message)
+    } finally {
+      if (!controller.signal.aborted) setLoading(false)
     }
   }
 
-  // Switch to a saved city
-  const switchToCity = (cityName) => {
-    setQuery(cityName)
-    fetchWeather(cityName)
+  const useCurrentLocation = () => {
+    if (!API_KEY) {
+      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
+      return
+    }
+    if (!navigator.geolocation) {
+      setError("Location services are not supported by this browser.")
+      return
+    }
+    setError("")
+    setNotice("Waiting for location permission…")
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords }) => {
+        let location = { name: "Current location", lat: coords.latitude, lon: coords.longitude }
+        try {
+          const [match] = await fetchJson(
+            weatherUrl("/geo/1.0/reverse", { lat: coords.latitude, lon: coords.longitude, limit: 1 }),
+          )
+          if (match) location = match
+        } catch {
+          // Coordinates are enough to load weather if reverse geocoding is unavailable.
+        }
+        loadLocation(location)
+      },
+      (geolocationError) => {
+        setNotice("")
+        setError(
+          geolocationError.code === geolocationError.PERMISSION_DENIED
+            ? "Location permission was denied. Search for your city instead."
+            : "Your location could not be determined.",
+        )
+      },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 10 * 60 * 1000 },
+    )
   }
 
-  // Determine if it's day or night based on current time and sunrise/sunset
-  const isDaytime = () => {
-    if (!weather) return true
-
-    const currentTime = new Date().getTime() / 1000
-    return currentTime > weather.sys.sunrise && currentTime < weather.sys.sunset
+  const addSavedCity = () => {
+    if (!activeLocation) return
+    setSavedCities((previous) => {
+      if (previous.some((item) => typeof item !== "string" && locationKey(item) === locationKey(activeLocation))) return previous
+      const next = [...previous, activeLocation]
+      writeStorage("savedCities", next)
+      setNotice(`${activeLocation.name} saved.`)
+      return next
+    })
   }
 
-  // Get backdrop filter class based on browser support
-  const getBackdropClass = (baseClass) => {
-    if (browserSupportsBackdropFilter) {
-      // Safari needs higher opacity for colors to appear correctly
-      if (isSafari) {
-        return `${baseClass} backdrop-blur-md bg-opacity-40 safari-backdrop` // Increased from 30 to 40
+  const removeSavedCity = (location) => {
+    const next = savedCities.filter(
+      (item) => typeof item === "string" || locationKey(item) !== locationKey(location),
+    )
+    setSavedCities(next)
+    writeStorage("savedCities", next)
+    setNotice(`${location.name} removed from saved locations.`)
+  }
+
+  const shareLocation = async () => {
+    const shareData = { title: `${activeLocation.name} weather`, url: window.location.href }
+    try {
+      if (navigator.share) await navigator.share(shareData)
+      else {
+        await navigator.clipboard.writeText(shareData.url)
+        setNotice("Share link copied.")
       }
-      return `${baseClass} backdrop-blur-md bg-opacity-20`
-    } else {
-      // Higher opacity fallback for browsers without backdrop-filter
-      return `${baseClass} bg-opacity-80`
+    } catch (caught) {
+      if (caught.name !== "AbortError") setNotice("Could not share this location.")
     }
   }
+
+  const timezone = weather?.timezone || 0
+  const astronomy = weather ? buildAstronomicalData(weather) : null
+  const isDay = !weather || (Date.now() / 1000 > weather.sys.sunrise && Date.now() / 1000 < weather.sys.sunset)
+  const isSaved =
+    activeLocation &&
+    savedCities.some((item) => typeof item !== "string" && locationKey(item) === locationKey(activeLocation))
 
   return (
     <div
-      className={`min-h-screen w-full overflow-x-hidden bg-gradient-to-br ${
-        isDaytime()
-          ? "from-sky-500 via-blue-400 to-indigo-900" // Added via-blue-400 for better color transition
-          : "from-indigo-800 via-purple-700 to-purple-900" // Added via-purple-700 for better color transition
-      } p-2 xs:p-3 sm:p-4 md:p-6 lg:p-8 transition-colors duration-500`}
+      className={`relative isolate min-h-dvh overflow-x-hidden text-white transition-colors duration-500 ${
+        isDay
+          ? "bg-[radial-gradient(circle_at_top_right,_#38bdf8_0,_#2563eb_35%,_#172554_100%)]"
+          : "bg-[radial-gradient(circle_at_top_right,_#4338ca_0,_#312e81_40%,_#111827_100%)]"
+      }`}
     >
-      <div className="wrapper">
-        <div className="w-full mx-0 px-0 relative">
-          {/* Sun/Moon Animation */}
-          <div
-            className="absolute top-0 right-0 w-20 h-20 xs:w-32 xs:h-32 sm:w-40 sm:h-40 md:w-64 md:h-64 -mt-4 -mr-4 xs:-mt-8 xs:-mr-8 sm:-mt-12 sm:-mr-12 md:-mt-20 md:-mr-20 z-0 pointer-events-none overflow-visible"
-            style={{ background: "transparent", border: "none", boxShadow: "none" }}
+      <header className="relative z-20 border-b border-white/10 bg-slate-950/15 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-col items-start gap-3 px-4 py-4 xs:flex-row xs:items-center xs:justify-between sm:px-6">
+          <a
+            href={import.meta.env.BASE_URL}
+            className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
           >
-            {isDaytime() ? <SunAnimation isVisible={true} /> : <MoonAnimation isVisible={true} />}
-          </div>
-
-          {/* Weather Forecast Title Component */}
-          <div className="flex flex-col items-center justify-center mb-4 sm:mb-6 relative z-10 max-w-full mx-auto">
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold text-white mb-2 text-center">Weather Forecast</h1>
-            <p className="text-blue-100 text-center text-sm sm:text-base">
-              Check current weather and forecasts for any location
-            </p>
-          </div>
-
-          {/* Redesigned Search Form - More responsive */}
-          <div className="mb-6 sm:mb-8 relative z-10 w-full mx-auto">
-            <form onSubmit={handleSearch} className="relative">
-              <div
-                className={`flex items-center ${getBackdropClass("bg-white/15")} rounded-full shadow-lg transition-all duration-300 border ${isSearchFocused ? "border-white/40 ring-4 ring-white/10" : "border-white/20"} ${loading ? "opacity-70" : ""}`}
+            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-sky-100/70">Tempest</p>
+            <h1 className="text-lg font-bold xs:text-xl sm:text-2xl">Weather, without the clutter</h1>
+          </a>
+          <button
+            type="button"
+            onClick={() => setUnit(unit === "metric" ? "imperial" : "metric")}
+            aria-label={`Switch to ${unit === "metric" ? "Fahrenheit" : "Celsius"}`}
+            className="relative flex shrink-0 rounded-full border border-white/15 bg-white/10 p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute left-1 top-1 h-10 w-10 rounded-full bg-white shadow transition-transform duration-300 ease-out ${
+                unit === "imperial" ? "translate-x-10" : ""
+              }`}
+            />
+            {[
+              ["metric", "°C"],
+              ["imperial", "°F"],
+            ].map(([value, label]) => (
+              <span
+                key={value}
+                className={`relative z-10 grid min-h-10 min-w-10 place-items-center px-2 text-sm font-semibold transition-colors duration-300 ${
+                  unit === value ? "text-blue-950" : "text-white"
+                }`}
               >
-                {/* Search Icon */}
-                <div className="pl-4 sm:pl-5 pr-2">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    className={`h-4 w-4 sm:h-5 sm:w-5 transition-colors duration-300 ${isSearchFocused ? "text-white" : "text-white/70"}`}
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                    />
-                  </svg>
-                </div>
-
-                {/* Search Input */}
-
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onFocus={() => setIsSearchFocused(true)}
-                  onBlur={() => setIsSearchFocused(false)}
-                  placeholder="Search for a city..."
-                  className="flex-1 py-3 sm:py-4 px-2 bg-transparent text-white placeholder-blue-200/70 focus:outline-none focus:placeholder-blue-100 text-sm sm:text-base md:text-lg"
-                  aria-label="Search for a city"
-                  disabled={loading}
-                />
-
-                {/* Small Search Button with Text */}
-                {/* <button type="submit" className={`h-8 px-3 sm:h-10 sm:px-4 flex items-center justify-center rounded-full text-xs sm:text-sm transition-all duration-300 mr-1 ${ loading ? "bg-blue-600/50 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-700 active:bg-blue-800" } text-white shadow-md font-medium`} disabled={loading}>
-									{loading ? (
-									<svg className="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-										<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-										<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-									</svg>
-									) : (
-									"Search"
-									)}
-								</button> */}
-              </div>
-            </form>
-
-            {/* Unit toggle - Aligned with search bar */}
-            <div className="mt-3 sm:mt-4 flex justify-center xs:justify-end">
-              <button
-                onClick={toggleUnit}
-                className={`text-white text-xs sm:text-sm ${getBackdropClass("bg-white/10")} hover:bg-white/20 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full transition-all duration-300 flex items-center gap-2 border border-white/10 shadow-md`}
-              >
-                <span>{unit === "metric" ? "°C" : "°F"}</span>
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="h-3 w-3 sm:h-4 sm:w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M8 7h12m0 0l-4-4m4 4l-4-4m0 6H4m0 0l4 4m-4-4l4-4"
-                  />
-                </svg>
-                <span>{unit === "metric" ? "°F" : "°C"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Error Message */}
-          {error && (
-            <div className="bg-red-500/70 text-white p-4 rounded-lg mb-6 shadow-md backdrop-blur-md border border-red-400/30">
-              <p className="font-medium">{error}</p>
-            </div>
-          )}
-
-          {/* Current Weather */}
-          {weather && !loading && (
-            <div
-              className={`${getBackdropClass("bg-white/20")} rounded-xl overflow-hidden shadow-lg mb-6 border border-white/20 relative`}
-            >
-              <div className="absolute top-4 right-4 z-10">
-                <button
-                  onClick={addCityToSaved}
-                  disabled={savedCities.includes(weather.name)}
-                  className={`p-2 rounded-full ${savedCities.includes(weather.name) ? "bg-blue-500/50 text-white cursor-not-allowed" : "bg-blue-500/70 hover:bg-blue-600/70 text-white"} transition-colors`}
-                  title={savedCities.includes(weather.name) ? "City already saved" : "Save city"}
-                >
-                  {savedCities.includes(weather.name) ? "★" : "☆"}
-                </button>
-              </div>
-
-              <div className="p-6 md:p-8">
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-3xl font-bold text-white">
-                      {weather.name}, {weather.sys.country}
-                    </h2>
-                    <p className="text-blue-100 mt-1">
-                      {new Date().toLocaleDateString("en-US", {
-                        weekday: "long",
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                      })}
-                    </p>
-                    <div className="flex items-center mt-4">
-                      <img
-                        src={getWeatherIconUrl(weather.weather[0].icon) || "/placeholder.svg"}
-                        alt={weather.weather[0].description}
-                        className="w-20 h-20"
-                      />
-                      <div>
-                        <p className="text-xl text-white capitalize">{weather.weather[0].description}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-6 md:mt-0 text-center md:text-right">
-                    <div className="text-6xl font-bold text-white">
-                      {Math.round(weather.main.temp)}°{unit === "metric" ? "C" : "F"}
-                    </div>
-                    <div className="text-blue-100 mt-2">
-                      <p>
-                        Feels like: {Math.round(weather.main.feels_like)}°{unit === "metric" ? "C" : "F"}
-                      </p>
-                      <p className="mt-1">
-                        Min: {Math.round(weather.main.temp_min)}° / Max: {Math.round(weather.main.temp_max)}°
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-8 pt-6 border-t border-white/20">
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Humidity</p>
-                    <p className="text-xl font-semibold text-white">{weather.main.humidity}%</p>
-                  </div>
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Wind</p>
-                    <p className="text-xl font-semibold text-white">
-                      {Math.round(weather.wind.speed)} {unit === "metric" ? "m/s" : "mph"}
-                    </p>
-                  </div>
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Pressure</p>
-                    <p className="text-xl font-semibold text-white">{weather.main.pressure} hPa</p>
-                  </div>
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Visibility</p>
-                    <p className="text-xl font-semibold text-white">{(weather.visibility / 1000).toFixed(1)} km</p>
-                  </div>
-                </div>
-
-                <div className="mt-6 grid grid-cols-2 gap-4">
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Sunrise</p>
-                    <p className="text-xl font-semibold text-white">{formatTime(weather.sys.sunrise)}</p>
-                  </div>
-                  <div className={`${getBackdropClass("bg-white/10")} rounded-lg p-4 text-center`}>
-                    <p className="text-blue-100 text-sm">Sunset</p>
-                    <p className="text-xl font-semibold text-white">{formatTime(weather.sys.sunset)}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Astronomical Data Section */}
-          {weather && astronomicalData && !loading && (
-            <div
-              className={`${getBackdropClass("bg-white/20")} rounded-xl overflow-hidden shadow-lg mb-6 border border-white/20 relative`}
-            >
-              <div className="p-6 md:p-8">
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-2xl font-bold text-white mb-4">Astronomical Data</h2>
-                    <div className="flex flex-col md:flex-row gap-6">
-                      <AstronomicalData
-                        astronomicalData={astronomicalData}
-                        sunrise={weather.sys.sunrise}
-                        sunset={weather.sys.sunset}
-                        formatTime={formatTime}
-                      />
-                      <MoonPhaseDisplay
-                        moonPhase={astronomicalData.moonPhase}
-                        illumination={astronomicalData.moonIllumination}
-                        moonName={astronomicalData.moonName}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Activity Suggestions */}
-          {weather && !loading && (
-            <div
-              className={`${getBackdropClass("bg-white/20")} rounded-xl overflow-hidden shadow-lg mb-6 border border-white/20 relative`}
-            >
-              <div className="p-6 md:p-8">
-                <h2 className="text-2xl font-bold text-white mb-4">Suggested Activities</h2>
-                <ActivitySuggestions weather={weather} unit={unit} />
-              </div>
-            </div>
-          )}
-
-          {/* Radar View */}
-          {weather && showRadar && !loading && (
-            <div
-              className={`${getBackdropClass("bg-white/20")} rounded-xl overflow-hidden shadow-lg mb-6 border border-white/20 relative`}
-            >
-              <div className="p-4 xs:p-5 sm:p-6 md:p-8">
-                <h2 className="text-2xl font-bold text-white mb-4">Radar & Satellite View</h2>
-                <RadarView lat={weather.coord.lat} lon={weather.coord.lon} apiKey={API_KEY} />
-              </div>
-            </div>
-          )}
-
-          {/* Radar View Toggle Button - moved after the radar view */}
-          {weather && !loading && (
-            <div className="flex justify-center mb-6">
-              <button
-                onClick={() => setShowRadar(!showRadar)}
-                className={`${getBackdropClass("bg-white/20")} text-white px-6 py-3 rounded-full border border-white/20 hover:bg-white/30 transition-all duration-300 flex items-center gap-2`}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="h-5 w-5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"
-                  />
-                </svg>
-                {showRadar ? "Hide Radar & Satellite View" : "Show Radar & Satellite View"}
-              </button>
-            </div>
-          )}
-
-          {/* 5-Day Forecast */}
-          {forecast.length > 0 && !loading && (
-            <div className="bg-white/20 backdrop-blur-md rounded-xl p-4 xs:p-5 sm:p-6 md:p-8 shadow-lg border border-white/20 mb-6 xs:mb-8">
-              <h3 className="text-xl xs:text-2xl font-bold text-white mb-4 xs:mb-6">5-Day Forecast</h3>
-              <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-5 gap-3 xs:gap-4">
-                {forecast.map((day, index) => (
-                  <div
-                    key={index}
-                    className="bg-gradient-to-b from-blue-500/40 to-indigo-600/40 rounded-lg p-3 xs:p-4 text-center backdrop-blur-sm shadow-md border border-white/10"
-                  >
-                    <p className="font-semibold text-white">{formatDate(day.dt)}</p>
-                    <img
-                      src={getWeatherIconUrl(day.weather[0].icon) || "/placeholder.svg"}
-                      alt={day.weather[0].description}
-                      className="w-16 h-16 mx-auto"
-                    />
-                    <p className="text-2xl font-bold text-white">
-                      {Math.round(day.main.temp)}°{unit === "metric" ? "C" : "F"}
-                    </p>
-                    <p className="text-sm text-blue-100 capitalize">{day.weather[0].description}</p>
-                    <div className="mt-2 pt-2 border-t border-white/20 grid grid-cols-2 gap-1 text-xs text-blue-100">
-                      <div>
-                        <p>Humidity</p>
-                        <p className="font-medium text-white">{day.main.humidity}%</p>
-                      </div>
-                      <div>
-                        <p>Wind</p>
-                        <p className="font-medium text-white">
-                          {Math.round(day.wind.speed)} {unit === "metric" ? "m/s" : "mph"}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Other Cities Section */}
-          <div className="bg-white/20 backdrop-blur-md rounded-xl p-6 md:p-8 shadow-lg border border-white/20 mb-8">
-            <h3 className="text-2xl font-bold text-white mb-6">Other Cities</h3>
-
-            {citiesWeather.length === 0 ? (
-              <p className="text-blue-100">No saved cities yet. Search for a city and save it to see it here.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {citiesWeather.map((cityWeather, index) => (
-                  <CityCard
-                    key={index}
-                    cityWeather={cityWeather}
-                    unit={unit}
-                    onRemove={() => removeSavedCity(cityWeather.name)}
-                    onSelect={() => switchToCity(cityWeather.name)}
-                    getWeatherIconUrl={getWeatherIconUrl}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Empty state - show when no search has been performed */}
-          {!weather && !loading && !error && (
-            <div className="bg-white/10 backdrop-blur-md rounded-xl p-8 text-center shadow-lg border border-white/20">
-              <div className="text-6xl mb-4">🌤️</div>
-              <h3 className="text-2xl font-bold text-white mb-2">Search for a city to get started</h3>
-              <p className="text-blue-100">Enter a city name to see current weather and forecast</p>
-            </div>
-          )}
-
-          {/* Footer */}
-          <div className="mt-8 text-center text-blue-200 text-sm">
-            <p>Weather data provided by OpenWeatherMap</p>
-          </div>
+                {label}
+              </span>
+            ))}
+          </button>
         </div>
+      </header>
+
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-10 top-32 z-0 h-52 w-52 opacity-80 xs:top-20 sm:-right-2 sm:h-60 sm:w-60"
+      >
+        <SkyAnimation isDay={isDay} />
       </div>
+
+      <main className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8" aria-busy={loading}>
+        <section aria-labelledby="search-heading" className="mx-auto max-w-3xl">
+          <h2 id="search-heading" className="sr-only">
+            Find weather
+          </h2>
+          <form onSubmit={search} className="flex flex-col gap-2 sm:flex-row">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">City or place</span>
+              <span aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">
+                ⌕
+              </span>
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search city or place"
+                autoComplete="off"
+                className="min-h-12 w-full rounded-2xl border border-white/20 bg-white/10 py-3 pl-11 pr-4 text-base text-white shadow-lg outline-none placeholder:text-blue-100/60 focus:border-white/60 focus:ring-4 focus:ring-white/10"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={loading}
+              className="min-h-12 rounded-2xl bg-white px-6 font-bold text-blue-950 shadow-lg hover:bg-blue-50 disabled:cursor-wait disabled:opacity-60"
+            >
+              {loading ? "Loading…" : "Search"}
+            </button>
+            <button
+              type="button"
+              onClick={useCurrentLocation}
+              className="min-h-12 rounded-2xl border border-white/20 bg-white/10 px-4 font-semibold hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <span aria-hidden="true">◎</span> Use my location
+            </button>
+          </form>
+
+          {recentLocations.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Recent searches">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/70">Recent</span>
+              {recentLocations.map((location) => (
+                <button
+                  key={locationKey(location)}
+                  type="button"
+                  onClick={() => loadLocation(location)}
+                  className="min-h-9 rounded-full bg-white/10 px-3 text-sm hover:bg-white/20"
+                >
+                  {location.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {locationOptions.length > 0 && (
+            <div className="mt-3 rounded-2xl border border-white/15 bg-slate-950/40 p-2 backdrop-blur-xl">
+              <p className="px-3 py-2 text-sm text-blue-100">Other matching locations</p>
+              {locationOptions.map((location) => (
+                <button
+                  key={locationKey(location)}
+                  type="button"
+                  onClick={() => loadLocation(location)}
+                  className="block min-h-11 w-full rounded-xl px-3 text-left hover:bg-white/10"
+                >
+                  {locationLabel(location)}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <div className="mx-auto mt-4 max-w-3xl" aria-live="polite">
+          {notice && !error && <p className="rounded-xl bg-white/10 px-4 py-3 text-sm text-blue-50">{notice}</p>}
+          {error && (
+            <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-red-300/30 bg-red-950/45 px-4 py-3">
+              <p>{error}</p>
+              {activeLocation && (
+                <button type="button" className="font-semibold underline" onClick={() => loadLocation(activeLocation)}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!weather && !loading && (
+          <section className="mx-auto mt-16 max-w-xl text-center">
+            <div aria-hidden="true" className="mb-5 text-7xl">
+              🌦️
+            </div>
+            <h2 className="text-3xl font-bold">Your forecast starts with a place</h2>
+            <p className="mt-3 text-blue-100">Search for a city or use your current location for local conditions.</p>
+          </section>
+        )}
+
+        {weather && (
+          <div className="mt-8 space-y-6">
+            <section className="overflow-hidden rounded-3xl border border-white/15 bg-white/10 shadow-2xl backdrop-blur-xl">
+              <div className="p-5 sm:p-7">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-blue-100">{formatDate(weather.dt, timezone, { weekday: "long" })}</p>
+                    <h2 className="mt-1 text-3xl font-bold sm:text-4xl">{locationLabel(activeLocation)}</h2>
+                    <p className="mt-1 text-sm text-blue-100/75">Updated {formatTime(weather.dt, timezone)} local time</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={isSaved}
+                      onClick={addSavedCity}
+                      className="min-h-11 rounded-full border border-white/15 bg-white/10 px-4 font-semibold hover:bg-white/20 disabled:opacity-60"
+                    >
+                      <span aria-hidden="true">{isSaved ? "★" : "☆"}</span> {isSaved ? "Saved" : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={shareLocation}
+                      className="min-h-11 rounded-full border border-white/15 bg-white/10 px-4 font-semibold hover:bg-white/20"
+                    >
+                      Share
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-6 grid gap-6 lg:grid-cols-[1.3fr_1fr] lg:items-end">
+                  <div className="flex items-center gap-4">
+                    <img
+                      src={`https://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png`}
+                      alt=""
+                      className="h-24 w-24"
+                    />
+                    <div>
+                      <p className="text-6xl font-bold tracking-tight sm:text-7xl">{formatTemperature(weather.main.temp, unit)}</p>
+                      <p className="mt-1 text-xl capitalize text-blue-50">{weather.weather[0].description}</p>
+                      <p className="mt-1 text-blue-100">
+                        Feels like {formatTemperature(weather.main.feels_like, unit)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-3">
+                    {[
+                      [
+                        "Today high / low",
+                        `${formatTemperature(dailyForecast[0]?.dailyMax ?? weather.main.temp_max, unit)} / ${formatTemperature(
+                          dailyForecast[0]?.dailyMin ?? weather.main.temp_min,
+                          unit,
+                        )}`,
+                      ],
+                      ["Next 3h rain", `${Math.round((forecast[0]?.pop || 0) * 100)}%`],
+                      ["Humidity", `${weather.main.humidity}%`],
+                      ["Wind", formatWind(weather.wind.speed, unit)],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-2xl bg-slate-950/15 p-3">
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-blue-100/70">{label}</dt>
+                        <dd className="mt-1 font-semibold">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-3xl border border-white/15 bg-white/10 p-5 shadow-xl backdrop-blur-xl sm:p-7">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 className="text-2xl font-bold">Next 18 hours</h2>
+              </div>
+              <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
+                {forecast.slice(0, 6).map((hour) => (
+                  <article key={hour.dt} className="rounded-2xl bg-slate-950/15 p-3 text-center">
+                    <p className="text-sm font-semibold">{formatTime(hour.dt, timezone)}</p>
+                    <img
+                      src={`https://openweathermap.org/img/wn/${hour.weather[0].icon}@2x.png`}
+                      alt={hour.weather[0].description}
+                      className="mx-auto h-14 w-14"
+                    />
+                    <p className="text-lg font-bold">{formatTemperature(hour.main.temp, unit)}</p>
+                    <p className="mt-1 text-xs text-sky-100">💧 {Math.round((hour.pop || 0) * 100)}%</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="rounded-3xl border border-white/15 bg-white/10 p-5 shadow-xl backdrop-blur-xl sm:p-7">
+              <h2 className="text-2xl font-bold">5-day outlook</h2>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {dailyForecast.map((day) => (
+                  <article key={day.dt} className="rounded-2xl bg-slate-950/15 p-4 text-center">
+                    <h3 className="font-bold">{formatDate(day.dt, timezone)}</h3>
+                    <img
+                      src={`https://openweathermap.org/img/wn/${day.weather[0].icon}@2x.png`}
+                      alt={day.weather[0].description}
+                      className="mx-auto h-16 w-16"
+                    />
+                    <p className="font-bold">
+                      {formatTemperature(day.dailyMax, unit)}{" "}
+                      <span className="font-normal text-blue-100">{formatTemperature(day.dailyMin, unit)}</span>
+                    </p>
+                    {day.precipitationProbability > 0.1 && (
+                      <p className="mt-2 text-xs text-sky-100">
+                        Rain {Math.round(day.precipitationProbability * 100)}%
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section aria-labelledby="details-heading">
+              <h2 id="details-heading" className="mb-4 text-2xl font-bold">
+                Explore more
+              </h2>
+              <div className="space-y-3">
+                <details open className="group rounded-3xl border border-white/15 bg-white/10 shadow-xl backdrop-blur-xl">
+                  <summary className="cursor-pointer list-none rounded-3xl p-5 text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:p-6">
+                    <span className="flex items-center justify-between">
+                      Activity ideas <span aria-hidden="true" className="transition-transform group-open:rotate-45">＋</span>
+                    </span>
+                  </summary>
+                  <div className="px-5 pb-5 sm:px-6 sm:pb-6">
+                    <ActivitySuggestions weather={weather} />
+                  </div>
+                </details>
+
+                <details open className="group rounded-3xl border border-white/15 bg-white/10 shadow-xl backdrop-blur-xl">
+                  <summary className="cursor-pointer list-none rounded-3xl p-5 text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:p-6">
+                    <span className="flex items-center justify-between">
+                      Sun, moon & photography <span aria-hidden="true" className="transition-transform group-open:rotate-45">＋</span>
+                    </span>
+                  </summary>
+                  <div className="grid gap-5 px-5 pb-5 md:grid-cols-[1.5fr_1fr] sm:px-6 sm:pb-6">
+                    <AstronomicalData
+                      astronomicalData={astronomy}
+                      sunrise={weather.sys.sunrise}
+                      sunset={weather.sys.sunset}
+                      timezoneOffset={timezone}
+                    />
+                    <MoonPhaseDisplay
+                      moonPhase={astronomy.moonPhase}
+                      illumination={astronomy.moonIllumination}
+                      moonName={astronomy.moonName}
+                    />
+                  </div>
+                </details>
+
+                <details
+                  open
+                  className="group rounded-3xl border border-white/15 bg-white/10 shadow-xl backdrop-blur-xl"
+                  onToggle={(event) => setShowRadar(event.currentTarget.open)}
+                >
+                  <summary className="cursor-pointer list-none rounded-3xl p-5 text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:p-6">
+                    <span className="flex items-center justify-between">
+                      Weather map <span aria-hidden="true" className="transition-transform group-open:rotate-45">＋</span>
+                    </span>
+                  </summary>
+                  <div className="px-5 pb-5 sm:px-6 sm:pb-6">
+                    {showRadar && <RadarView lat={weather.coord.lat} lon={weather.coord.lon} apiKey={API_KEY} />}
+                  </div>
+                </details>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {citiesWeather.length > 0 && (
+        <section className="mt-10" aria-labelledby="saved-heading">
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-100/70">Quick access</p>
+              <h2 id="saved-heading" className="text-2xl font-bold">
+                Saved locations
+              </h2>
+            </div>
+            <span className="text-sm text-blue-100">{citiesWeather.length} saved</span>
+          </div>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {citiesWeather.map(({ location, weather: cityWeather }) => (
+              <CityCard
+                key={locationKey(location)}
+                location={location}
+                cityWeather={cityWeather}
+                unit={unit}
+                onRemove={() => removeSavedCity(location)}
+                onSelect={() => loadLocation(location)}
+              />
+            ))}
+          </div>
+        </section>
+        )}
+      </main>
+
+      <footer className="mx-auto max-w-7xl px-4 py-8 text-center text-sm text-blue-100/70 sm:px-6">
+        Weather data by OpenWeather · Times shown for each location
+      </footer>
     </div>
   )
 }

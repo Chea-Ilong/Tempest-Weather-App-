@@ -1,51 +1,44 @@
-# Weather Forecast App
+# Tempest Weather
 
-A modern weather application built with React and Vite that provides current weather information and forecasts.
+A responsive React weather dashboard with local-time forecasts, geolocation, saved places, recent searches, activity ideas, astronomy details, and weather maps.
 
-## Environment Setup
+## Setup
 
-This application requires an OpenWeatherMap API key to function properly. Follow these steps to set up your environment:
+Requires Node.js 20 or newer and an [OpenWeather API key](https://openweathermap.org/api).
 
-1. Sign up for a free API key at [OpenWeatherMap](https://openweathermap.org/api)
-2. Create a `.env` file in the root directory of the project
-3. Add your API key to the `.env` file:
+```sh
+npm install
+cp .env.example .env
+npm run dev
+```
 
-\`\`\`
-VITE_OPENWEATHER_API_KEY=your_api_key_here
-\`\`\`
+Set the key in `.env`:
+
+```dotenv
+VITE_OPENWEATHER_API_KEY=your_key_here
+```
+
+Variables prefixed with `VITE_` are included in the browser bundle. Restrict the key with provider controls where possible. For a public production deployment that must keep the key secret, proxy weather requests through a serverless function.
+
+## Commands
+
+```sh
+npm run dev
+npm run lint
+npm test
+npm run build
+npm run preview
+```
 
 ## Features
 
-- Current weather conditions
-- 5-day forecast
-- Search for cities worldwide
-- Save favorite cities
-- Recent search history
-- Geolocation support
-- Temperature unit conversion (Celsius/Fahrenheit)
-- Day/night mode based on local sunrise/sunset times
+- Coordinate-based place search with alternate matches
+- Current conditions, next 24 hours, and five-day outlook
+- Location-correct dates, sunrise, sunset, and astronomy times
+- Celsius/Fahrenheit conversion without refetching
+- Current-location lookup, recent searches, and saved locations
+- Shareable forecast URLs
+- Activity and photography suggestions
+- Lazy-loaded OpenWeather map layers
 
-## Development
-
-To run the application locally:
-
-1. Clone the repository
-2. Install dependencies: `npm install`
-3. Set up your environment variables as described above
-4. Start the development server: `npm run dev`
-
-## Building for Production
-
-To build the application for production:
-
-\`\`\`
-npm run build
-\`\`\`
-
-The built files will be in the `dist` directory.
-
-## Security Notes
-
-- The API key is stored in an environment variable to prevent it from being exposed in the source code
-- The `.env` file should NEVER be committed to version control
-- Add `.env` to your `.gitignore` file to prevent accidental commits
+Saved places, recent searches, and unit preference stay in the current browser using `localStorage`.
