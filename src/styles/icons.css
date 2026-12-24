@@ -1,0 +1,114 @@
+/* Animated weather icons. Each moving part names the thing it does. */
+
+.wi-sun {
+  transform-box: view-box;
+  transform-origin: var(--cx) var(--cy);
+  animation: wi-turn 24s linear infinite;
+}
+
+.wi-moon {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wi-rock 7s ease-in-out infinite;
+}
+
+.wi-star {
+  animation: wi-twinkle 3.2s ease-in-out infinite;
+}
+
+.wi-cloud {
+  animation: wi-drift 6s ease-in-out infinite;
+}
+
+.wi-cloud-back {
+  animation: wi-drift 8s ease-in-out -3s infinite reverse;
+}
+
+.wi-drop {
+  animation: wi-fall 1.15s linear infinite;
+}
+
+.wi-flake {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wi-flutter 3s linear infinite;
+}
+
+.wi-bolt {
+  animation: wi-strike 4.6s linear infinite;
+}
+
+.wi-fog {
+  animation: wi-drift 5s ease-in-out infinite;
+}
+
+@keyframes wi-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes wi-rock {
+  50% {
+    transform: rotate(-9deg);
+  }
+}
+
+@keyframes wi-twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes wi-drift {
+  50% {
+    transform: translateX(1.6px);
+  }
+}
+
+@keyframes wi-fall {
+  0% {
+    opacity: 0;
+    transform: translate(1px, -3px);
+  }
+  30%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-2px, 6px);
+  }
+}
+
+@keyframes wi-flutter {
+  0% {
+    opacity: 0;
+    transform: translate(0, -3px) rotate(0);
+  }
+  25%,
+  70% {
+    opacity: 1;
+  }
+  50% {
+    transform: translate(1.4px, 1px) rotate(90deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-0.6px, 6px) rotate(180deg);
+  }
+}
+
+@keyframes wi-strike {
+  0%,
+  60%,
+  100% {
+    opacity: 1;
+  }
+  66% {
+    opacity: 0.2;
+  }
+  72% {
+    opacity: 1;
+  }
+}
