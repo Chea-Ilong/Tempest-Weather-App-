@@ -1,0 +1,71 @@
+.leaflet-container {
+  background: var(--color-raised);
+  font-family: inherit;
+}
+
+/* OpenStreetMap only ships light tiles, so the base layer is turned dark here. */
+.map-base {
+  filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.92) contrast(0.88);
+}
+
+.leaflet-container .leaflet-bar {
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.leaflet-container .leaflet-bar a {
+  background: var(--color-card);
+  border-color: var(--color-line);
+  color: var(--color-ink);
+}
+
+.leaflet-container .leaflet-bar a:hover {
+  background: var(--color-raised);
+}
+
+.leaflet-container .leaflet-bar a.leaflet-disabled {
+  color: var(--color-faint);
+}
+
+.leaflet-container .leaflet-control-attribution {
+  background: rgb(12 16 22 / 0.82);
+  color: var(--color-soft);
+}
+
+.leaflet-container .leaflet-control-attribution a {
+  color: var(--color-ink);
+}
+
+.map-pin {
+  position: relative;
+}
+
+.map-pin::before,
+.map-pin::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.map-pin::before {
+  border: 2px solid var(--color-sun);
+  animation: ripple 2.8s var(--ease-glide) infinite;
+}
+
+.map-pin::after {
+  background: var(--color-sun);
+  border: 3px solid var(--color-page);
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3.4);
+  }
+}
