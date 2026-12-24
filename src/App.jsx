@@ -15,51 +15,8 @@ import {
   locationLabel,
   processDailyForecast,
 } from "./weather"
-
-const API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY
-const API_URL = "https://api.openweathermap.org"
-
-const readStorage = (key, fallback) => {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback
-  } catch {
-    return fallback
-  }
-}
-
-const writeStorage = (key, value) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    // Storage can be unavailable in private browsing; the in-memory feature still works.
-  }
-}
-
-const readLocations = (key, allowLegacy = false) => {
-  const value = readStorage(key, [])
-  if (!Array.isArray(value)) return []
-  return value.filter(
-    (item) =>
-      (allowLegacy && typeof item === "string") ||
-      (item &&
-        typeof item.name === "string" &&
-        Number.isFinite(Number(item.lat)) &&
-        Number.isFinite(Number(item.lon))),
-  )
-}
-
-const weatherUrl = (path, params) =>
-  `${API_URL}${path}?${new URLSearchParams({ ...params, appid: API_KEY }).toString()}`
-
-async function fetchJson(url, signal) {
-  const response = await fetch(url, { signal })
-  if (response.ok) return response.json()
-
-  if (response.status === 401) throw new Error("Weather service authentication failed.")
-  if (response.status === 404) throw new Error("We could not find that location.")
-  if (response.status === 429) throw new Error("Weather service limit reached. Please try again shortly.")
-  throw new Error("Weather data is temporarily unavailable.")
-}
+import { API_KEY, fetchCurrent, fetchForecast, placeAt, searchPlaces } from "./lib/openweather"
+import { readPlaces, readStorage, writeStorage } from "./lib/storage"
 
 function App() {
   const [query, setQuery] = useState("")
@@ -72,19 +29,14 @@ function App() {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [unit, setUnit] = useState(() => (readStorage("weatherUnit", "metric") === "imperial" ? "imperial" : "metric"))
-  const [savedCities, setSavedCities] = useState(() => readLocations("savedCities", true))
+  const [savedCities, setSavedCities] = useState(() => readPlaces("savedCities", true))
   const [citiesWeather, setCitiesWeather] = useState([])
-  const [recentLocations, setRecentLocations] = useState(() => readLocations("recentLocations"))
+  const [recentLocations, setRecentLocations] = useState(() => readPlaces("recentLocations"))
   const [showRadar, setShowRadar] = useState(true)
   const requestRef = useRef(null)
   const loadedUrlRef = useRef(false)
 
   const loadLocation = useCallback(async (location, addToRecent = true) => {
-    if (!API_KEY) {
-      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
-      return
-    }
-
     requestRef.current?.abort()
     const controller = new AbortController()
     requestRef.current = controller
@@ -94,10 +46,9 @@ function App() {
     setLocationOptions([])
 
     try {
-      const params = { lat: location.lat, lon: location.lon, units: "metric" }
       const [current, forecastData] = await Promise.all([
-        fetchJson(weatherUrl("/data/2.5/weather", params), controller.signal),
-        fetchJson(weatherUrl("/data/2.5/forecast", params), controller.signal),
+        fetchCurrent(location, controller.signal),
+        fetchForecast(location, controller.signal),
       ])
       const resolvedLocation = {
         ...location,
@@ -135,7 +86,7 @@ function App() {
       }
     } catch (caught) {
       if (caught.name !== "AbortError") {
-        setError(caught instanceof TypeError ? "You appear to be offline. Check your connection and retry." : caught.message)
+        setError(caught.message)
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false)
@@ -178,17 +129,11 @@ function App() {
           try {
             let location = saved
             if (typeof saved === "string") {
-              const matches = await fetchJson(
-                weatherUrl("/geo/1.0/direct", { q: saved, limit: 1 }),
-                controller.signal,
-              )
+              const matches = await searchPlaces(saved, controller.signal, 1)
               if (!matches[0]) return null
               location = matches[0]
             }
-            const current = await fetchJson(
-              weatherUrl("/data/2.5/weather", { lat: location.lat, lon: location.lon, units: "metric" }),
-              controller.signal,
-            )
+            const current = await fetchCurrent(location, controller.signal)
             return {
               location: {
                 ...location,
@@ -227,11 +172,6 @@ function App() {
       setError("Enter a city or place name.")
       return
     }
-    if (!API_KEY) {
-      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
-      return
-    }
-
     requestRef.current?.abort()
     const controller = new AbortController()
     requestRef.current = controller
@@ -240,10 +180,7 @@ function App() {
     setNotice("Finding matching locations…")
 
     try {
-      const matches = await fetchJson(
-        weatherUrl("/geo/1.0/direct", { q: trimmed, limit: 5 }),
-        controller.signal,
-      )
+      const matches = await searchPlaces(trimmed, controller.signal)
       if (!matches.length) throw new Error("We could not find that location.")
       await loadLocation(matches[0])
       setLocationOptions(matches.slice(1))
@@ -255,10 +192,6 @@ function App() {
   }
 
   const useCurrentLocation = () => {
-    if (!API_KEY) {
-      setError("Weather API key is missing. Add VITE_OPENWEATHER_API_KEY to the local environment.")
-      return
-    }
     if (!navigator.geolocation) {
       setError("Location services are not supported by this browser.")
       return
@@ -269,9 +202,7 @@ function App() {
       async ({ coords }) => {
         let location = { name: "Current location", lat: coords.latitude, lon: coords.longitude }
         try {
-          const [match] = await fetchJson(
-            weatherUrl("/geo/1.0/reverse", { lat: coords.latitude, lon: coords.longitude, limit: 1 }),
-          )
+          const match = await placeAt({ lat: coords.latitude, lon: coords.longitude })
           if (match) location = match
         } catch {
           // Coordinates are enough to load weather if reverse geocoding is unavailable.
