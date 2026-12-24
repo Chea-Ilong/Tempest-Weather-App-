@@ -46,11 +46,11 @@ function keyColors(elevation) {
 }
 
 /** Every colour the renderer needs for a scene, as sRGB [r, g, b] triples from 0 to 1. */
-export function skyPalette({ sunAngle, cloud, rain, snow, thunder, frost }) {
+export function skyPalette({ sunAngle, cloud, rain, snow, fog, thunder, frost }) {
   const elevation = Math.sin(sunAngle)
   const daylight = smoothstep(-0.22, 0.3, elevation)
   const base = keyColors(elevation)
-  const overcast = smoothstep(0.45, 1, cloud) * 0.88
+  const overcast = Math.max(smoothstep(0.45, 1, cloud) * 0.88, fog * 0.8)
   const gloom = clamp(thunder * 0.62 + rain * 0.28)
   const light = lerp(0.2, 1, daylight)
 
@@ -63,7 +63,7 @@ export function skyPalette({ sunAngle, cloud, rain, snow, thunder, frost }) {
   const horizon = sky("horizon")
   const bare = mixColor(LAND_NIGHT, LAND_DAY, daylight)
   const white = mixColor(SNOW_NIGHT, SNOW_DAY, daylight)
-  const land = mixColor(bare, white, clamp(snow + frost * snow) * 0.75)
+  const cover = clamp(snow + frost * snow) * 0.75
 
   return {
     zenith: sky("zenith"),
@@ -75,7 +75,11 @@ export function skyPalette({ sunAngle, cloud, rain, snow, thunder, frost }) {
     daylight,
     stars: (1 - smoothstep(-0.3, 0.02, elevation)) * (1 - overcast),
     // Far ridges take on the colour of the air in front of them.
-    ridges: [0.62, 0.36, 0.14].map((air) => mixColor(land, horizon, air)),
+    // Snow lies thinner on the near slope, which keeps the ridges apart.
+    ridges: [0.62, 0.36, 0.14].map((air, index) =>
+      mixColor(mixColor(bare, white, cover * (1 - index * 0.24)), horizon, air),
+    ),
+    trees: [0.62, 0.4, 0.12].map((air) => mixColor(mixColor(bare, LAND_NIGHT, 0.3), horizon, air)),
   }
 }
 
