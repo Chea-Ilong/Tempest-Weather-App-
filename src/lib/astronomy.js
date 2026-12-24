@@ -55,3 +55,9 @@ export function buildAstronomicalData(weather) {
     ...getMoonData(weather.dt),
   }
 }
+
+/** Dew point in °C from temperature and relative humidity (Magnus formula). */
+export function dewPoint(celsius, humidity) {
+  const gamma = Math.log(Math.max(1, humidity) / 100) + (17.62 * celsius) / (243.12 + celsius)
+  return (243.12 * gamma) / (17.62 - gamma)
+}
