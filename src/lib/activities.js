@@ -11,7 +11,7 @@ export function getActivityPlan(weather) {
   if (isStorm || wind >= 13.8) {
     return {
       status: "indoors",
-      title: isStorm ? "Keep plans indoors for now" : "Strong wind—choose an indoor plan",
+      title: isStorm ? "Keep plans indoors for now" : "Strong wind, so choose an indoor plan",
       description: isStorm
         ? "Thunderstorms can change quickly. Wait until the storm has fully passed."
         : "Loose objects and exposed routes may be unsafe in the current wind.",
@@ -31,8 +31,8 @@ export function getActivityPlan(weather) {
       title: "Keep outdoor plans short",
       description: "Rain-friendly options are best. Take a light layer and watch for slippery surfaces.",
       outdoor: [
-        { icon: "☂️", name: "Covered walk", detail: "Choose a sheltered, familiar route" },
-        { icon: "📷", name: "Puddle photo walk", detail: "Look for reflections after the rain eases" },
+        { icon: "umbrella", name: "Covered walk", detail: "Choose a sheltered, familiar route" },
+        { icon: "camera", name: "Puddle photo walk", detail: "Look for reflections after the rain eases" },
       ],
       photography: {
         title: "Look for reflections",
@@ -47,9 +47,9 @@ export function getActivityPlan(weather) {
       title: "Plan around the heat",
       description: "Choose shade or water, keep the session short and bring more water than usual.",
       outdoor: [
-        { icon: "🏊", name: "Pool or swim", detail: "Best in a supervised, shaded spot" },
-        { icon: "🌳", name: "Shaded stroll", detail: "Go early or near sunset" },
-        { icon: "🧺", name: "Sunset picnic", detail: "Wait until the temperature drops" },
+        { icon: "swim", name: "Pool or swim", detail: "Best in a supervised, shaded spot" },
+        { icon: "tree", name: "Shaded stroll", detail: "Go early or near sunset" },
+        { icon: "picnic", name: "Sunset picnic", detail: "Wait until the temperature drops" },
       ],
       photography: {
         title: "Wait for golden hour",
@@ -64,9 +64,9 @@ export function getActivityPlan(weather) {
       title: "Cold, but workable with layers",
       description: "Keep moving, dress for the wind and avoid untreated paths.",
       outdoor: [
-        { icon: "🥾", name: isSnow ? "Snow walk" : "Brisk walk", detail: "Choose a short loop with good footing" },
-        { icon: "📷", name: "Winter photo walk", detail: "Pack spare battery power" },
-        { icon: "☕", name: "Coffee walk", detail: "Pair a quick outing with a warm stop" },
+        { icon: "boots", name: isSnow ? "Snow walk" : "Brisk walk", detail: "Choose a short loop with good footing" },
+        { icon: "camera", name: "Winter photo walk", detail: "Pack spare battery power" },
+        { icon: "coffee", name: "Coffee walk", detail: "Pair a quick outing with a warm stop" },
       ],
       photography: {
         title: isSnow ? "Protect bright highlights" : "Use the crisp air",
@@ -80,27 +80,27 @@ export function getActivityPlan(weather) {
   let outdoor
   if (!isDay && isClear) {
     outdoor = [
-      { icon: "🔭", name: "Stargazing", detail: "Find a dark spot away from streetlights" },
-      { icon: "🌙", name: "Evening walk", detail: "Take a well-lit, familiar route" },
-      { icon: "🍽️", name: "Outdoor dining", detail: "Comfortable for a relaxed evening" },
+      { icon: "telescope", name: "Stargazing", detail: "Find a dark spot away from streetlights" },
+      { icon: "moon", name: "Evening walk", detail: "Take a well-lit, familiar route" },
+      { icon: "dining", name: "Outdoor dining", detail: "Comfortable for a relaxed evening" },
     ]
   } else if (temperature >= 28) {
     outdoor = [
-      { icon: "🏊", name: "Swim or waterside break", detail: "Stay cool and keep water nearby" },
-      { icon: "🌳", name: "Shaded park visit", detail: "Avoid long stretches in direct sun" },
-      { icon: "🌙", name: "Evening walk", detail: "More comfortable as the day cools" },
+      { icon: "swim", name: "Swim or waterside break", detail: "Stay cool and keep water nearby" },
+      { icon: "tree", name: "Shaded park visit", detail: "Avoid long stretches in direct sun" },
+      { icon: "moon", name: "Evening walk", detail: "More comfortable as the day cools" },
     ]
   } else if (temperature < 15) {
     outdoor = [
-      { icon: "🚶", name: "Brisk walk", detail: "A light layer should keep it comfortable" },
-      { icon: "🥾", name: "Trail time", detail: "Cool air suits a steady pace" },
-      { icon: "☕", name: "Coffee outdoors", detail: "Pick a sheltered table" },
+      { icon: "walk", name: "Brisk walk", detail: "A light layer should keep it comfortable" },
+      { icon: "boots", name: "Trail time", detail: "Cool air suits a steady pace" },
+      { icon: "coffee", name: "Coffee outdoors", detail: "Pick a sheltered table" },
     ]
   } else {
     outdoor = [
-      { icon: "🚶", name: "Park walk", detail: "Comfortable conditions for an easy loop" },
-      { icon: "🚲", name: "Bike or hike", detail: "Good weather for a longer outing" },
-      { icon: "🍽️", name: "Outdoor meal", detail: "Make the most of the mild air" },
+      { icon: "walk", name: "Park walk", detail: "Comfortable conditions for an easy loop" },
+      { icon: "bike", name: "Bike or hike", detail: "Good weather for a longer outing" },
+      { icon: "dining", name: "Outdoor meal", detail: "Make the most of the mild air" },
     ]
   }
 

@@ -3,6 +3,7 @@ const localDay = (timestamp, timezoneOffset) =>
 
 const localHour = (timestamp, timezoneOffset) => new Date((timestamp + timezoneOffset) * 1000).getUTCHours()
 
+/** Groups readings into local days. Pass the current reading first so today is always day one. */
 export function processDailyForecast(items, timezoneOffset = 0) {
   const days = new Map()
 

@@ -60,3 +60,11 @@ test("activity plans prioritize safety and useful outdoor options", () => {
   assert.equal(clear.status, "great")
   assert.equal(clear.outdoor.length, 3)
 })
+
+test("today includes the current reading, even when every forecast is for tomorrow", () => {
+  const lateEvening = Date.UTC(2026, 6, 19, 22, 30) / 1000
+  const days = processDailyForecast([forecast(lateEvening, 24), forecast(lateEvening + 2.5 * 3600, 17)])
+  assert.equal(days.length, 2)
+  assert.equal(days[0].dailyMax, 24)
+  assert.equal(days[1].dailyMax, 17)
+})
