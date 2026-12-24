@@ -1,6 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { formatTemperature, formatWind, getActivityPlan, getMoonPhasePath, processDailyForecast } from "./weather.js"
+import { getActivityPlan } from "./activities.js"
+import { getMoonPhasePath } from "./astronomy.js"
+import { processDailyForecast } from "./forecast.js"
+import { formatTemperature, formatWind } from "./format.js"
 
 const forecast = (timestamp, temp, min = temp, max = temp) => ({
   dt: timestamp,
