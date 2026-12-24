@@ -1,0 +1,202 @@
+/* Every section and control shares one curve (--ease-glide) and these entrances. */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes letter {
+  from {
+    opacity: 0;
+    transform: translateY(0.45em) rotate(4deg);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+@keyframes toast {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
+}
+
+@keyframes travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes wind-dash {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+/* Vane needle: small uneven swings around the true bearing. */
+@keyframes waver {
+  0%,
+  100% {
+    transform: rotate(calc(var(--waver) * -1));
+  }
+  30% {
+    transform: rotate(calc(var(--waver) * 0.7));
+  }
+  55% {
+    transform: rotate(calc(var(--waver) * -0.35));
+  }
+  78% {
+    transform: rotate(var(--waver));
+  }
+}
+
+.rise {
+  animation: rise 0.6s var(--ease-glide) both;
+  animation-delay: calc(var(--step, 0) * 60ms);
+}
+
+.letter {
+  display: inline-block;
+  transform-origin: 0 100%;
+  animation: letter 0.7s var(--ease-glide) both;
+  animation-delay: calc(var(--step, 0) * 26ms);
+}
+
+.pop {
+  transform-origin: top;
+  animation: pop 0.2s var(--ease-glide) both;
+}
+
+.toast {
+  animation: toast 0.35s var(--ease-glide) both;
+}
+
+.travel {
+  animation: travel 1.3s ease-in-out infinite;
+}
+
+.breathe {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* Reveal: a section waits below its place, then its parts follow one another in. */
+.reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 0.6s var(--ease-glide),
+    transform 0.6s var(--ease-glide);
+}
+
+.reveal[data-shown="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+.reveal .part {
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.5s var(--ease-glide) calc(120ms + var(--step, 0) * 55ms),
+    transform 0.5s var(--ease-glide) calc(120ms + var(--step, 0) * 55ms);
+}
+
+.reveal[data-shown="true"] .part {
+  opacity: 1;
+  transform: none;
+}
+
+/* Bars grow with a transform, so nothing is laid out again while they do. */
+.reveal .grow {
+  transform: scaleX(0);
+  transition: transform 0.9s var(--ease-glide) calc(240ms + var(--step, 0) * 70ms);
+}
+
+.reveal[data-shown="true"] .grow {
+  transform: none;
+}
+
+.roll {
+  transition: transform 0.65s var(--ease-glide);
+}
+
+.draw {
+  stroke-dasharray: 1;
+  animation: draw 1.4s var(--ease-glide) both;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bar-rise {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: bar-rise 0.8s var(--ease-glide) both;
+  animation-delay: calc(200ms + var(--step, 0) * 45ms);
+}
+
+@keyframes bar-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.press {
+  transition:
+    transform 0.14s var(--ease-glide),
+    background-color 0.16s var(--ease-glide),
+    border-color 0.16s var(--ease-glide),
+    color 0.16s var(--ease-glide),
+    opacity 0.16s var(--ease-glide);
+}
+
+.press:active {
+  transform: scale(0.97);
+}
+
+.needle {
+  transition: transform 1.1s var(--ease-glide);
+}
+
+.waver {
+  animation: waver var(--pace, 5s) ease-in-out infinite;
+}
+
+.wind-dash {
+  stroke-dasharray: 10 14;
+  animation: wind-dash var(--pace, 2s) linear infinite;
+}
+
+/* The pause button and the system setting both land here (see useMotion). */
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+}
